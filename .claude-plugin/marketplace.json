@@ -1,0 +1,11 @@
+{
+  "name": "movie-library",
+  "owner": { "name": "Abdullah-Alsayed" },
+  "plugins": [
+    {
+      "name": "movie-library",
+      "source": "./",
+      "description": "Turn your movies and series folders into a Netflix-style home library with IMDb ratings, posters, filters and a player."
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "name": "movie-library",
+  "version": "1.0.0",
+  "description": "Turn your movies and series folders into a Netflix-style home library with IMDb ratings, posters, filters and a player.",
+  "author": { "name": "Abdullah-Alsayed" }
+}
