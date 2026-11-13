@@ -147,6 +147,28 @@ if (wanted.size) {
   });
 } else console.log('Nothing new - skipping IMDb downloads.');
 
+// ---------- 5. auto-sort loose files from the movies folder into <Genre>/<rating band>/ ----------
+// Turn off with  "autoSort": false  in config.json. Only files that sit directly in the movies folder and matched IMDb are moved.
+if (CFG.autoSort !== false) {
+  for (const r of resolved) {
+    if (r.parts.length !== 1 || !r.hit) continue;
+    const rating = ratings[r.hit.id]?.rating;
+    if (rating == null) continue;
+    const g = basics[r.hit.id]?.genres || [];
+    const genre = ARABIC.test(r.rel) ? 'Arabic' : g.map(x => IMDB_GENRE[x]).find(Boolean) || 'Drama';
+    const tier = rating >= 8 ? '8+ Excellent' : rating >= 7 ? '7-7.9 Good' : 'Below 7';
+    const destDir = path.join(ROOT, genre, tier);
+    const dest = path.join(destDir, path.basename(r.f));
+    try {
+      if (fs.existsSync(dest)) { console.log('  skip (already exists):', dest); continue; }
+      fs.mkdirSync(destDir, { recursive: true });
+      fs.renameSync(r.f, dest);
+      r.f = dest; r.rel = path.relative(ROOT, dest).replace(/\\/g, '/'); r.parts = r.rel.split('/');
+      console.log(`  moved -> ${genre}/${tier}/${path.basename(dest)}`);
+    } catch (e) { console.log('  could not move', r.rel, '-', e.message); }
+  }
+}
+
 const movies = new Map();
 const report = [];
 for (const r of resolved) {

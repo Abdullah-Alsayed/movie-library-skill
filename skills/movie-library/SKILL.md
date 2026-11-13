@@ -74,9 +74,12 @@ Copy everything in `template/` into the movies folder, keeping the structure:
 ```json
 {
   "seriesDir": "D:\\Series",
-  "minSizeMB": 300
+  "minSizeMB": 300,
+  "autoSort": true
 }
 ```
+
+- `autoSort`: `true` (default) moves loose movie files into genre / rating-band folders on every scan. `false` leaves files where they are.
 
 - `seriesDir`: absolute path to the series folder, or `""` if they have none. Escape backslashes in JSON.
 - `minSizeMB`: video files smaller than this are ignored, so samples and trailers stay out. Keep 300
@@ -90,7 +93,7 @@ No reorganising is required: loose files work. The structure only adds informati
 | Where a file is | What the app does |
 |---|---|
 | `<movies>\Action\...` (any top-level folder name) | That folder name becomes the genre |
-| loose in `<movies>\` | Genre comes from IMDb. A file name in Arabic script goes to "Arabic & Egyptian". |
+| loose in `<movies>\` | Genre comes from IMDb. A file name in Arabic script goes to "Arabic & Egyptian". **Auto-sort:** each time `update-movies.mjs` runs, matched loose files are *moved* into `<Genre>\<rating band>\` (e.g. `Action\8+ Excellent\`). Folders are created as needed. Unmatched or unrated files stay put. Set `"autoSort": false` in `config.json` to turn this off. Tell the user before the first scan, because it moves their files. |
 | any `8+ Excellent`, `7-7.9 Good`, `Below 7` folder | Used as the rating band only when IMDb has no rating |
 | anywhere under an `Adult 18+` folder | Hidden until the 18+ switch is on |
 | folders whose names start with `_` or `.` | Skipped (that's how `_system` is ignored) |
