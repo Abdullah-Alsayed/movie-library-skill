@@ -100,7 +100,7 @@ http.createServer((req, res) => {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.statusCode = 404; return res.end('Not found'); }
     const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
-    if (/.(js|html)$/i.test(file)) { res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': 'no-cache' }); return req.method === 'HEAD' ? res.end() : fs.createReadStream(file).pipe(res); } // data files must be fresh after an update
+    if (/\.(js|html)$/i.test(file)) { res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': 'no-cache' }); return req.method === 'HEAD' ? res.end() : fs.createReadStream(file).pipe(res); } // data files must be fresh after an update
     const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
     let start = 0, end = st.size - 1;
     if (range) {
