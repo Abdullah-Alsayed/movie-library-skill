@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import vm from 'node:vm';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -67,14 +67,40 @@ function handleDelete(req, res) {
   });
 }
 
+// ---- update / sync (only from this PC): POST /api/update starts the scan, GET /api/update-status reports progress.
+// Runs update-movies.mjs -> update-series.mjs -> update-actors.mjs one after another (same as update-movies.bat).
+const STEPS = [['Movies', 'update-movies.mjs'], ['Series', 'update-series.mjs'], ['Actors', 'update-actors.mjs']];
+const job = { running: false, step: 0, steps: STEPS.map(s => s[0]), log: [], ok: null, failed: [], started: 0, finished: 0 };
+function addLog(chunk) {
+  for (const line of String(chunk).split(/\r?\n/)) if (line.trim()) job.log.push(line.trimEnd());
+  if (job.log.length > 300) job.log.splice(0, job.log.length - 300);
+}
+function runStep(i) {
+  if (i >= STEPS.length) { job.running = false; job.ok = job.failed.length === 0; job.finished = Date.now(); return; }
+  job.step = i; addLog(`=== ${STEPS[i][0]} ===`);
+  const p = spawn(process.execPath, [STEPS[i][1]], { cwd: HERE });
+  p.stdout.on('data', addLog); p.stderr.on('data', addLog);
+  p.on('error', e => { addLog('Could not start: ' + e.message); job.failed.push(STEPS[i][0]); runStep(i + 1); });
+  p.on('close', code => { if (code) { job.failed.push(STEPS[i][0]); addLog(`*** ${STEPS[i][0]} step failed (exit ${code}) ***`); } runStep(i + 1); });
+}
+function handleUpdate(req, res) {
+  const reply = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+  if (!isLocal(req)) return reply(403, { error: 'Update is only allowed from the PC that runs the server.' });
+  if (!job.running) { Object.assign(job, { running: true, step: 0, log: [], ok: null, failed: [], started: Date.now(), finished: 0 }); runStep(0); }
+  reply(200, job);
+}
+
 http.createServer((req, res) => {
   if (req.method === 'POST' && req.url === '/api/delete') return handleDelete(req, res);
-  if (req.url === '/api/ping') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ canDelete: isLocal(req) })); }
+  if (req.method === 'POST' && req.url === '/api/update') return handleUpdate(req, res);
+  if (req.url === '/api/update-status') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(job)); }
+  if (req.url === '/api/ping') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ canDelete: isLocal(req), canUpdate: isLocal(req), updating: job.running })); }
   const file = resolve(req.url);
   if (!file) { res.statusCode = 403; return res.end('Forbidden'); }
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.statusCode = 404; return res.end('Not found'); }
     const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+    if (/.(js|html)$/i.test(file)) { res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': 'no-cache' }); return req.method === 'HEAD' ? res.end() : fs.createReadStream(file).pipe(res); } // data files must be fresh after an update
     const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
     let start = 0, end = st.size - 1;
     if (range) {

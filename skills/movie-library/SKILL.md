@@ -20,6 +20,7 @@ they want to watch movies, not learn the internals.
 - Actors page with photos; click an actor to see every title they're in
 - Player (Plyr): speed, picture-in-picture, fullscreen, keyboard shortcuts
 - 18+ switch: hides anything inside an `Adult 18+` folder until it's turned on
+- Update button in the header (only on the PC that runs the server): runs the three scans from inside the page with a live log, then offers a reload. No need to open the folders and double-click the .bat
 - Delete button: sends files to the Recycle Bin. It only appears on the PC that runs the server.
 - Works from a phone or TV browser on the same Wi-Fi (the server prints the address)
 
@@ -144,7 +145,7 @@ errors. Suggest the user creates a desktop shortcut to `Movies.vbs`.
 
 ### 9. Tell the user how to live with it
 
-- **Added or removed movies?** Double-click `_system\update-movies.bat`, then press Ctrl+F5 in the browser.
+- **Added or removed movies?** Press the **Update** button in the app header (only visible on the server PC; shows a live log, then **Reload page**), or double-click `_system\update-movies.bat`, then press Ctrl+F5 in the browser.
 - **A file won't play** (common with `.mkv` / `.ts` / HEVC)? The player says so and shows the path. Open
   it in VLC. Browsers only play some codecs.
 - **Delete** only shows when the page is opened on the server PC itself. Files go to the Recycle Bin.

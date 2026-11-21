@@ -1,6 +1,9 @@
 {
   "name": "movie-library",
   "owner": { "name": "Abdullah-Alsayed" },
+  "metadata": {
+    "description": "Netflix-style home library for your local movies and series, as a Claude Code skill."
+  },
   "plugins": [
     {
       "name": "movie-library",
