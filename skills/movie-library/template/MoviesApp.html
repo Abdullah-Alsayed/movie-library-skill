@@ -114,7 +114,10 @@ main{padding-bottom:40px}
 .row{position:relative;margin-top:36px}
 .row>h2{padding:0 var(--gutter);font-size:clamp(18px,1.6vw,24px);font-weight:700;margin-bottom:10px;display:flex;align-items:baseline;gap:12px}
 .row>h2 span{font-size:13px;font-weight:500;color:var(--muted)}
-.track{display:flex;gap:6px;overflow-x:auto;scroll-snap-type:x proximity;scroll-padding:0 var(--gutter);padding:8px var(--gutter) 14px;scrollbar-width:none}
+.track{display:flex;gap:6px;overflow-x:auto;scroll-snap-type:x proximity;scroll-padding:0 var(--gutter);padding:8px var(--gutter) 14px;scrollbar-width:none;cursor:grab}
+.track.dragging{cursor:grabbing;scroll-snap-type:none;user-select:none}
+.track.dragging *{cursor:grabbing!important}
+.track img{-webkit-user-drag:none;user-drag:none}
 .track::-webkit-scrollbar{display:none}
 .arrow{position:absolute;top:44px;bottom:14px;width:var(--gutter);min-width:44px;z-index:5;background:#000000a6;opacity:0;transition:opacity .2s;display:grid;place-items:center}
 .row:hover .arrow{opacity:1}.arrow:hover{background:#000000d9}
@@ -804,6 +807,46 @@ document.addEventListener('keydown', e => {
   if (e.key === '/' && document.activeElement !== qi && !e.target.closest('input,select')) { e.preventDefault(); sb.classList.add('open'); qi.focus(); }
 });
 addEventListener('scroll', () => $('#hdr').classList.toggle('solid', scrollY > 40 || !$('#heroSlot').firstChild), { passive: true });
+let drag = null, suppressClick = false;
+document.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  const tr = e.target.closest('.track');
+  if (!tr) return;
+  drag = { tr, startX: e.pageX, startScroll: tr.scrollLeft, moved: false };
+});
+window.addEventListener('mousemove', e => {
+  if (!drag) return;
+  const dx = e.pageX - drag.startX;
+  if (!drag.moved && Math.abs(dx) > 5) {
+    drag.moved = true;
+    drag.tr.classList.add('dragging');
+  }
+  if (drag.moved) {
+    e.preventDefault();
+    drag.tr.scrollLeft = drag.startScroll - dx;
+  }
+});
+const endDrag = () => {
+  if (!drag) return;
+  if (drag.moved) {
+    drag.tr.classList.remove('dragging');
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 0);
+  }
+  drag = null;
+};
+window.addEventListener('mouseup', endDrag);
+window.addEventListener('blur', endDrag);
+document.addEventListener('dragstart', e => {
+  if (e.target.closest('.track')) e.preventDefault();
+});
+document.addEventListener('click', e => {
+  if (suppressClick && e.target.closest('.track')) {
+    e.stopPropagation();
+    e.preventDefault();
+    suppressClick = false;
+  }
+}, true);
 // IMDb image sizes occasionally 404; fall back to the full image, then to a title card
 document.addEventListener('error', e => {
   const img = e.target; if (img.tagName !== 'IMG' || !img.dataset.full) return;
