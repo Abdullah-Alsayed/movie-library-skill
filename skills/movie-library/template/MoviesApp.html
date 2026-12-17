@@ -85,7 +85,26 @@ nav button:hover,nav button.on{color:#fff;font-weight:700}
 .seg{display:flex;gap:0}
 .seg .chip{border-radius:0;margin-left:-1px}.seg .chip:first-child{border-radius:var(--r) 0 0 var(--r);margin:0}.seg .chip:last-child{border-radius:0 var(--r) var(--r) 0}
 .seg .chip.on{background:var(--red);border-color:var(--red);color:#fff}
-select{background:var(--surface-alt);color:#fff;border:1px solid var(--border-strong);border-radius:var(--r);padding:6px 10px;font:inherit;font-size:14px}
+select{background:var(--surface-alt);color:#fff;border:1px solid var(--border-strong);border-radius:var(--r);padding:6px 10px;font:inherit;font-size:14px;max-width:190px}
+.part{position:absolute;top:6px;left:6px;background:#000000d9;border:1px solid var(--border-strong);padding:1px 7px;border-radius:2px;font-size:12px;font-weight:800;color:var(--imdb)}
+.mchips{display:flex;flex-wrap:wrap;gap:6px}
+.mchip{border:1px solid var(--border-strong);border-radius:var(--r);padding:3px 9px;font-size:12px;color:#e5e5e5;background:var(--surface-alt)}
+.mchip:hover{border-color:#fff;color:#fff}
+.studio-card{background:var(--surface-alt);border:1px solid var(--border-strong);border-radius:var(--r);padding:18px 16px;text-align:left;transition:.18s;display:flex;flex-direction:column;gap:4px}
+.studio-card:hover{border-color:#fff;transform:translateY(-2px)}
+.studio-card b{font-size:16px;color:#fff}
+.studio-card small{font-size:13px;color:var(--muted)}
+.back-link{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:14px;margin-bottom:10px}
+.back-link:hover{color:#fff}
+.card.missing{cursor:default}
+.card.missing:hover,.card.missing:focus-visible{transform:none}
+.card.missing .poster{border:1px dashed var(--border-strong);opacity:.78;transition:.2s}
+.card.missing.watched .poster,.card.missing.watched .cap{opacity:.3;filter:grayscale(1)}
+.miss-tag{position:absolute;left:6px;bottom:6px;background:#000000d9;color:#cfcfcf;padding:2px 7px;border-radius:2px;font-size:11px;font-weight:700}
+.card.missing.watched .miss-tag{color:#46d369}
+.watch-btn{margin-top:6px;width:100%;padding:5px 8px;border-radius:var(--r);border:1px solid var(--border-strong);background:var(--surface-alt);color:#e5e5e5;font-size:12px;font-weight:600;text-align:center;transition:.15s}
+.watch-btn:hover{border-color:#fff;color:#fff}
+.watch-btn.on{background:#1e3a24;border-color:#46d36966;color:#46d369}
 
 /* ---------- rows ---------- */
 main{padding-bottom:40px}
@@ -216,6 +235,8 @@ footer{padding:36px var(--gutter) 60px;color:var(--muted);font-size:13px;display
   <nav aria-label="Main">
     <button data-act="home" class="on" id="nav-home">Movies</button>
     <button data-act="series" id="nav-series">Series</button>
+    <button data-act="franchises" id="nav-franchises">Collections</button>
+    <button data-act="studios" id="nav-studios">Studios</button>
     <button data-act="actors" id="nav-actors">Actors</button>
     <div class="dd">
       <button aria-haspopup="true">Genres ▾</button>
@@ -272,7 +293,7 @@ footer{padding:36px var(--gutter) 60px;color:var(--muted);font-size:13px;display
 <script>
 (() => {
 const $ = (s, r = document) => r.querySelector(s);
-const MOVIES = window.MOVIES || [], SERIES = window.SERIES || [];
+const MOVIES = window.MOVIES || [], SERIES = window.SERIES || [], FRANCHISES = window.FRANCHISES || {};
 // folder paths on disk, written by update-movies.mjs from _system/config.json
 const LIB = Object.assign({ moviesDir: '', seriesDir: '' }, window.LIB);
 const winJoin = (base, rel) => base.replace(/[\\/]+$/, '') + (rel ? '\\' + rel.replace(/\//g, '\\') : '');
@@ -298,6 +319,7 @@ const genreOrder = () => {
   return [...GENRE_ORDER, ...Object.keys(c).filter(g => !GENRE_ORDER.includes(g)).sort((a, b) => c[b] - c[a])];
 };
 const GENRE_ORDER = ['Action','Superhero','Sci-Fi','Fantasy','Crime','Thriller','Mystery','Horror','Drama','Biography','War','Romance','Comedy','Arabic'];
+const FEATURED_STUDIOS = ['Netflix','Marvel','DC','Warner Bros.','Disney','Universal Pictures','Paramount Pictures','20th Century Studios','Amazon MGM Studios','Apple Studios','Sony Pictures','Lionsgate','A24'];
 const GENRE_LABEL = { Arabic: 'Arabic & Egyptian' };
 const TIERS = [['excellent','8+ Excellent'],['good','7 – 7.9 Good'],['below','Below 7']];
 const LENS = [['short','< 1h 40m'],['mid','1h 40m – 2h'],['long','2h – 2h 30m'],['epic','2h 30m+']];
@@ -314,8 +336,11 @@ const small = u => u && u.replace(/\._V1_\.jpg$/, '._V1_QL75_UX360_.jpg');
 let list = new Set();
 try { list = new Set(JSON.parse(localStorage.getItem('mylist') || '[]')); } catch {}
 const saveList = () => { try { localStorage.setItem('mylist', JSON.stringify([...list])); } catch {} };
+let watched = new Set();
+try { watched = new Set(JSON.parse(localStorage.getItem('watched_missing') || '[]')); } catch {}
+const saveWatched = () => { try { localStorage.setItem('watched_missing', JSON.stringify([...watched])); } catch {} };
 
-const S = { q: '', genre: '', tier: '', len: '', sort: 'rating', adult: false, mine: false, top: false, actor: '', actors: false };
+const S = { q: '', genre: '', tier: '', len: '', company: '', franchise: '', sort: 'rating', adult: false, mine: false, top: false, actor: '', actors: false, franchises: false, studios: false };
 const byId = new Map([...MOVIES, ...SERIES].map(m => [m.id, m]));
 const rank = (a, b) => (b.rating ?? -1) - (a.rating ?? -1) || (b.votes ?? 0) - (a.votes ?? 0);
 const sorters = {
@@ -333,20 +358,30 @@ function posterHTML(m) {
     ? `<img src="${esc(small(m.poster))}" data-full="${esc(m.poster)}" alt="${esc(m.title)} poster" loading="lazy" decoding="async">`
     : fb;
 }
-function card(m, n) {
+function card(m, n, part) {
   const ex = tierOf(m) === 'excellent';
   const badge = `<span class="badge${ex ? ' ex' : ''}"><span class="star" ${ex ? 'style="color:#fff"' : ''}>★</span> ${fmtRt(m)}</span>`;
   const mark = list.has(m.id) ? '<span class="listed" title="In My List">✓</span>' : '';
+  const partEl = part != null ? `<span class="part">Part ${part}</span>` : '';
   const num = n ? `<span class="num${n > 9 ? ' two' : ''}" aria-hidden="true">${n}</span>` : '';
   return `<button class="card" data-id="${esc(m.id)}" aria-label="${esc(m.title)}${n ? ', number ' + n : ''}, rated ${fmtRt(m)}">${num}
-    <div class="poster">${posterHTML(m)}${badge}${mark}</div>
+    <div class="poster">${posterHTML(m)}${partEl}${badge}${mark}</div>
     <div class="cap">${esc(m.title)}<small>${subline(m)}</small></div></button>`;
 }
-function row(title, items, { top10 = false, hint = '' } = {}) {
+function missingCard(item, part) {
+  const isW = watched.has(item.id);
+  const partEl = part != null ? `<span class="part">Part ${part}</span>` : '';
+  return `<div class="card missing${isW ? ' watched' : ''}">
+    <div class="poster">${posterHTML(item)}${partEl}<span class="miss-tag">${isW ? 'Watched ✓' : 'Not in library'}</span></div>
+    <div class="cap">${esc(item.title)}<small>${item.year ?? ''}${/^tt/.test(item.id) ? ` · <a href="https://www.imdb.com/title/${esc(item.id)}/" target="_blank" rel="noopener" style="color:#448EF4">IMDb ↗</a>` : ''}</small></div>
+    <button class="watch-btn${isW ? ' on' : ''}" data-watch="${esc(item.id)}" aria-pressed="${isW}">${isW ? '✓ Watched' : 'Mark watched'}</button>
+  </div>`;
+}
+function row(title, items, { top10 = false, hint = '', partOf = null } = {}) {
   if (!items.length) return '';
   return `<section class="row${top10 ? ' top10' : ''}"><h2>${esc(title)}<span>${hint}</span></h2>
     <button class="arrow l" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5"><path d="m15 5-7 7 7 7"/></svg></button>
-    <div class="track">${items.map((m, i) => card(m, top10 ? i + 1 : 0)).join('')}</div>
+    <div class="track">${items.map((m, i) => m._missing ? missingCard(m, partOf ? partOf(m, i) : null) : card(m, top10 ? i + 1 : 0, partOf ? partOf(m, i) : null)).join('')}</div>
     <button class="arrow r" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5"><path d="m9 5 7 7-7 7"/></svg></button></section>`;
 }
 
@@ -370,6 +405,44 @@ function heroHTML(m) {
 
 /* ---------- render ---------- */
 const noun = n => kind === 'series' ? 'series' : n === 1 ? 'film' : 'films';
+const partIn = (m, name) => (m.collections || []).find(c => c.name === name)?.order ?? null;
+const MARVEL_SERIES = /^(Marvel Cinematic Universe.*|The Infinity Saga|Iron Man|X-Men|Wolverine)$/i;
+function isMarvelSeries(name) { return MARVEL_SERIES.test(name); }
+function franchiseGroups(minSize = 2) {
+  const map = new Map();
+  for (const m of visible()) {
+    for (const c of (m.collections || [])) {
+      const keyName = isMarvelSeries(c.name) ? 'Marvel' : c.name;
+      if (!map.has(keyName)) map.set(keyName, new Map());
+      map.get(keyName).set(m.id, m);
+    }
+  }
+  const raw = [...map.entries()]
+    .map(([name, mMap]) => [name, [...mMap.values()]])
+    .filter(([, arr]) => arr.length >= minSize)
+    .map(([name, arr]) => {
+      const items = arr.slice().sort((a, b) =>
+        (name === 'Marvel' ? (a.year ?? 9999) - (b.year ?? 9999) : (partIn(a, name) ?? 9999) - (partIn(b, name) ?? 9999) || (a.year ?? 9999) - (b.year ?? 9999)) ||
+        a.title.localeCompare(b.title)
+      );
+      const ordCount = items.filter(m => partIn(m, name) != null).length;
+      const idSet = new Set(items.map(m => m.id));
+      const key = items.map(m => m.id).slice().sort().join(',');
+      return { name, items, ordCount, idSet, key };
+    });
+  const dedup = new Map();
+  for (const g of raw) {
+    const prev = dedup.get(g.key);
+    if (!prev || g.ordCount > prev.ordCount || (g.ordCount === prev.ordCount && g.name.length < prev.name.length)) {
+      dedup.set(g.key, g);
+    }
+  }
+  const list = [...dedup.values()];
+  const out = list.filter(g => !list.some(other =>
+    other !== g && other.idSet.size > g.idSet.size && [...g.idSet].every(id => other.idSet.has(id))
+  ));
+  return out.sort((a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name));
+}
 function filtered() {
   const q = S.q.trim().toLowerCase();
   return visible().filter(m =>
@@ -397,9 +470,11 @@ function renderBar() {
     LENS.map(([k, l]) => `<button class="chip${S.len === k ? ' on' : ''}" data-len="${k}">${l}<small>${lBase.filter(m => lenOf(m) === k).length}</small></button>`).join('');
   $('#ddGenres').innerHTML = gs.map(g => `<button data-genre="${g}">${esc(gLabel(g))}<span style="opacity:.5">${v.filter(m => m.genre === g).length}</span></button>`).join('');
   $('#sort').value = S.sort;
-  const plain = !S.mine && !S.top && !S.genre && !S.actor && !S.actors;
+  const plain = !S.mine && !S.top && !S.genre && !S.actor && !S.actors && !S.franchises && !S.studios && !S.company && !S.franchise;
   $('#nav-home').classList.toggle('on', kind === 'movies' && plain);
   $('#nav-series').classList.toggle('on', kind === 'series' && plain);
+  $('#nav-franchises').classList.toggle('on', !!(S.franchises || S.franchise));
+  $('#nav-studios').classList.toggle('on', !!(S.studios || S.company));
   $('#nav-actors').classList.toggle('on', !!(S.actors || S.actor));
   $('#nav-top').classList.toggle('on', S.top);
   $('#nav-list').classList.toggle('on', S.mine);
@@ -419,14 +494,84 @@ function renderActor() {
     <p>${mv.length} movie${mv.length === 1 ? '' : 's'} · ${sr.length} series in your library${ACTORS[S.actor]?.id ? ` · <a href="https://www.imdb.com/name/${ACTORS[S.actor].id}/" target="_blank" rel="noopener">IMDb ↗</a>` : ''}</p></div></div>` +
     row('Movies', mv) + row('Series', sr);
 }
+function franchiseFullItems(name) {
+  const matchSeries = cName => name === 'Marvel' ? isMarvelSeries(cName) : cName === name;
+  const owned = MOVIES.filter(m => (S.adult || !m.adult) && (m.collections || []).some(c => matchSeries(c.name)));
+  const seen = new Set(owned.map(m => m.id));
+  const extraMap = new Map();
+  const sources = name === 'Marvel' ? ['Marvel Cinematic Universe'] : Object.keys(FRANCHISES).filter(matchSeries);
+  for (const fName of sources) {
+    for (const x of (FRANCHISES[fName] || [])) {
+      if (!seen.has(x.id) && x.year && !extraMap.has(x.id)) extraMap.set(x.id, { ...x, _missing: true });
+    }
+  }
+  const mcuOrder = new Map((FRANCHISES['Marvel Cinematic Universe'] || []).map(x => [x.id, x.order]));
+  const ordOf = m => name === 'Marvel' ? (mcuOrder.get(m.id) ?? null) : (m._missing ? m.order : partIn(m, name));
+  return [...owned, ...extraMap.values()].sort((a, b) =>
+    (name === 'Marvel'
+      ? (a.year ?? 9999) - (b.year ?? 9999) || (ordOf(a) ?? 9999) - (ordOf(b) ?? 9999)
+      : (ordOf(a) ?? 9999) - (ordOf(b) ?? 9999) || (a.year ?? 9999) - (b.year ?? 9999)) ||
+    a.title.localeCompare(b.title)
+  );
+}
+function renderFranchises() {
+  const ordOf = (m, name) => name === 'Marvel' ? null : (m._missing ? m.order : partIn(m, name));
+  if (S.franchise) {
+    const items = franchiseFullItems(S.franchise);
+    const missCount = items.filter(m => m._missing).length;
+    $('#main').innerHTML = `<div class="page-title"><button class="back-link" data-act="franchises">← All collections</button><h2>${esc(S.franchise)}</h2><p>${items.length - missCount} in library${missCount ? ` · ${missCount} missing` : ''} · ordered from Part 1 to latest</p></div>` +
+      `<div class="grid">${items.map((m, i) => m._missing ? missingCard(m, ordOf(m, S.franchise) ?? (i + 1)) : card(m, 0, ordOf(m, S.franchise) ?? (i + 1))).join('')}</div>`;
+    return;
+  }
+  const groups = franchiseGroups(2);
+  const q = S.q.trim().toLowerCase();
+  const shown = q ? groups.filter(g => g.name.toLowerCase().includes(q) || g.items.some(m => m.title.toLowerCase().includes(q))) : groups;
+  $('#main').innerHTML = `<div class="page-title"><h2>Movie Collections</h2><p>${shown.length} series in your library · ordered from Part 1 to latest (including missing parts)</p></div>` +
+    (shown.length
+      ? shown.map(g => {
+          const allItems = franchiseFullItems(g.name);
+          const missCount = allItems.filter(m => m._missing).length;
+          const hint = `${g.items.length} in library${missCount ? ` · ${missCount} missing` : ''}`;
+          return row(g.name, allItems, { hint, partOf: (m, i) => ordOf(m, g.name) ?? (i + 1) });
+        }).join('')
+      : '<div class="empty"><b>No movie series found</b>Try clearing the search box.</div>');
+}
+function renderStudios() {
+  const mv = MOVIES.filter(m => S.adult || !m.adult);
+  if (S.company) {
+    const items = mv.filter(m => (m.companies || []).includes(S.company)).sort(rank);
+    $('#main').innerHTML = `<div class="page-title"><button class="back-link" data-act="studios">← All studios</button><h2>${esc(S.company)}</h2><p>${items.length} film${items.length === 1 ? '' : 's'} in your library</p></div>` +
+      `<div class="grid">${items.map(m => card(m)).join('')}</div>`;
+    return;
+  }
+  const coMap = new Map();
+  for (const m of mv) for (const c of (m.companies || [])) coMap.set(c, (coMap.get(c) || 0) + 1);
+  const q = S.q.trim().toLowerCase();
+  const featIdx = c => { const i = FEATURED_STUDIOS.indexOf(c); return i < 0 ? 999 : i; };
+  const studios = [...coMap.entries()]
+    .filter(([c, n]) => q ? c.toLowerCase().includes(q) : (n >= 2 || FEATURED_STUDIOS.includes(c)))
+    .sort((a, b) => featIdx(a[0]) - featIdx(b[0]) || b[1] - a[1] || a[0].localeCompare(b[0]));
+  $('#main').innerHTML = `<div class="page-title"><h2>Studios &amp; Platforms</h2><p>${studios.length} ${q ? 'matching' : 'major studios &amp; platforms · search to find any of the ' + coMap.size}</p></div>` +
+    (studios.length
+      ? `<div class="grid">${studios.map(([c, n]) => `<button class="studio-card" data-company="${esc(c)}"><b>${esc(c)}</b><small>${n} film${n === 1 ? '' : 's'}</small></button>`).join('')}</div>`
+      : '<div class="empty"><b>No studio found</b>Try another name.</div>');
+}
 function render() {
   renderBar();
-  const special = S.actor || S.actors;
+  const special = S.actor || S.actors || S.franchises || S.franchise || S.studios || S.company;
   $('#bar').hidden = !!special;
   if (special) {
     $('#heroSlot').innerHTML = '';
-    S.actor ? renderActor() : renderActors();
-    $('#foot').innerHTML = `<span>Top-billed cast only (IMDb) · ${Object.keys(ACTORS).length} actors indexed</span><span>Ratings &amp; posters from IMDb</span>`;
+    if (S.franchises || S.franchise) {
+      renderFranchises();
+      $('#foot').innerHTML = `<span>${franchiseGroups(2).length} movie series in your library</span><span>Ordered from Part 1 to latest</span>`;
+    } else if (S.studios || S.company) {
+      renderStudios();
+      $('#foot').innerHTML = `<span>Studios &amp; streaming platforms</span><span>Click any studio to browse its films</span>`;
+    } else {
+      S.actor ? renderActor() : renderActors();
+      $('#foot').innerHTML = `<span>Top-billed cast only (IMDb) · ${Object.keys(ACTORS).length} actors indexed</span><span>Ratings &amp; posters from IMDb</span>`;
+    }
     $('#hdr').classList.add('solid');
     return;
   }
@@ -484,6 +629,8 @@ function openModal(id, autoplay = false) {
       ${ser ? `<div><dt>Episodes</dt><dd>${epCount(m)} in ${m.seasons.length} season${m.seasons.length === 1 ? '' : 's'}</dd></div>`
             : `<div><dt>File</dt><dd>${esc(f0.path.split('/').pop())}</dd></div>`}
       <div><dt>Size</dt><dd>${fmtGB(sizeOf(m))}</dd></div>
+      ${(m.companies || []).length ? `<div><dt>Studios</dt><dd><div class="mchips">${m.companies.map(c => `<button class="mchip" data-company="${esc(c)}">${esc(c)}</button>`).join('')}</div></dd></div>` : ''}
+      ${(m.collections || []).length ? `<div><dt>Series</dt><dd><div class="mchips">${m.collections.map(c => `<button class="mchip" data-franchise="${esc(c.name)}">${esc(c.name)}${c.order != null ? ` #${c.order}` : ''}</button>`).join('')}</div></dd></div>` : ''}
       ${/^tt/.test(m.id) ? `<div><dt>IMDb</dt><dd><a href="https://www.imdb.com/title/${esc(m.id)}/" target="_blank" rel="noopener" style="color:#448EF4">Open page ↗</a></dd></div>` : ''}</dl>
       <div id="pnote"></div>${ser ? '<div class="eps" id="eps"></div>' : ''}</div>`;
   modalId = id;
@@ -557,7 +704,7 @@ function startVideo(src, relPath, onEnded) {
 }
 
 /* ---------- events ---------- */
-function setState(patch) { Object.assign(S, { q: '', genre: '', tier: '', len: '', mine: false, top: false, sort: 'rating', actor: '', actors: false }, patch); if ('q' in patch === false) $('#q').value = ''; render(); scrollTo({ top: 0, behavior: 'instant' }); }
+function setState(patch) { Object.assign(S, { q: '', genre: '', tier: '', len: '', company: '', franchise: '', mine: false, top: false, sort: 'rating', actor: '', actors: false, franchises: false, studios: false }, patch); if ('q' in patch === false) $('#q').value = ''; render(); scrollTo({ top: 0, behavior: 'instant' }); }
 /* delete: only works when opened through start-server.bat on the PC itself */
 let canDelete = false;
 fetch('/api/ping').then(r => r.json()).then(j => { canDelete = !!j.canDelete; if (j.canUpdate) { $('#syncBtn').hidden = false; if (j.updating) pollSync(); } }).catch(() => {});
@@ -607,8 +754,26 @@ document.addEventListener('click', e => {
   if (ep) { const [id, si, ei] = ep.dataset.ep.split('|'); return playEp(id, +si, +ei); }
   const se = e.target.closest('[data-season]');
   if (se) { curSeason = +se.dataset.season; return renderEps(byId.get(modalId)); }
+  const wa = e.target.closest('[data-watch]');
+  if (wa) {
+    const id = wa.dataset.watch;
+    watched.has(id) ? watched.delete(id) : watched.add(id);
+    saveWatched();
+    const cardEl = wa.closest('.card.missing');
+    const isW = watched.has(id);
+    cardEl.classList.toggle('watched', isW);
+    cardEl.querySelector('.miss-tag').textContent = isW ? 'Watched ✓' : 'Not in library';
+    wa.classList.toggle('on', isW);
+    wa.setAttribute('aria-pressed', String(isW));
+    wa.textContent = isW ? '✓ Watched' : 'Mark watched';
+    return;
+  }
   const ac = e.target.closest('[data-actor]');
   if (ac) { if ($('#scrim').classList.contains('on')) closeModal(); return setState({ actor: ac.dataset.actor }); }
+  const co = e.target.closest('[data-company]');
+  if (co) { if ($('#scrim').classList.contains('on')) closeModal(); kind = 'movies'; return setState({ company: co.dataset.company }); }
+  const fr = e.target.closest('[data-franchise]');
+  if (fr) { if ($('#scrim').classList.contains('on')) closeModal(); kind = 'movies'; return setState({ franchise: fr.dataset.franchise }); }
   const t = e.target.closest('[data-act],[data-genre],[data-tier],[data-len],[data-play],[data-toggle],[data-close],[data-id],.arrow');
   if (!t) { if (e.target.id === 'scrim') closeModal(); return; }
   if (t.matches('.arrow')) { const tr = t.parentElement.querySelector('.track'); tr.scrollBy({ left: (t.classList.contains('l') ? -1 : 1) * tr.clientWidth * .85, behavior: 'smooth' }); return; }
@@ -622,6 +787,8 @@ document.addEventListener('click', e => {
   const a = t.dataset.act;
   if (a === 'home') { e.preventDefault(); kind = 'movies'; heroPick = null; setState({}); }
   if (a === 'actors') setState({ actors: true });
+  if (a === 'franchises') { kind = 'movies'; setState({ franchises: true }); }
+  if (a === 'studios') { kind = 'movies'; setState({ studios: true }); }
   if (a === 'series') { kind = 'series'; heroPick = null; setState({}); }
   if (a === 'top') setState({ top: true, sort: 'rating' });
   if (a === 'list') setState({ mine: true });

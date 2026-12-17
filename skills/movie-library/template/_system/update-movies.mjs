@@ -110,13 +110,19 @@ console.log(items.length, 'video files');
 
 // incremental: reuse what is already in movies-data.js; only new files are looked up (node update-movies.mjs --full re-fetches everything)
 const FULL = process.argv.includes('--full');
-const ratings = {}, basics = {}, cache = new Map();
+const REFRESH_META = process.argv.includes('--refresh-meta');
+const ratings = {}, basics = {}, wdMeta = {}, cache = new Map();
+let prevFranchises = {};
 if (!FULL) {
   try {
     const w = {}; vm.runInNewContext(fs.readFileSync(OUT, 'utf8'), { window: w });
+    prevFranchises = w.FRANCHISES || {};
     for (const m of w.MOVIES || []) if (/^tt/.test(m.id)) {
       ratings[m.id] = { rating: m.rating, votes: m.votes };
       basics[m.id] = { runtime: m.runtime, genres: m.imdbGenres, year: m.year };
+      if (!REFRESH_META && Array.isArray(m.companies) && Array.isArray(m.collections) && m.collections.every(c => c.qid)) {
+        wdMeta[m.id] = { companies: m.companies, collections: m.collections };
+      }
       for (const f of m.files) cache.set(f.path, { id: m.id, l: m.title, y: m.year, s: m.cast, i: m.poster ? { imageUrl: m.poster } : undefined });
     }
   } catch { console.log('No previous movies-data.js - doing a full scan.'); }
@@ -146,6 +152,216 @@ if (wanted.size) {
     const c = l.split('\t'); if (wanted.has(c[0])) basics[c[0]] = { runtime: c[7] === '\\N' ? null : +c[7], genres: c[8] === '\\N' ? [] : c[8].split(','), year: +c[5] || null, title: c[2] };
   });
 } else console.log('Nothing new - skipping IMDb downloads.');
+
+// ---------- 4b. Wikidata enrichment (studios & film collections) ----------
+const COMPANY_ALIASES = [
+  [/^Warner Bros\.?( Pictures| Entertainment| Studios)?$/i, 'Warner Bros.'],
+  [/^Walt Disney( Pictures| Studios Motion Pictures| Animation Studios)?$/i, 'Disney'],
+  [/^(20th|Twentieth) Century (Fox|Studios)( Film Corporation)?$/i, '20th Century Studios'],
+  [/^Universal( Pictures| Studios| City Studios)?$/i, 'Universal Pictures'],
+  [/^Paramount( Pictures| Vantage| Players)?$/i, 'Paramount Pictures'],
+  [/^Columbia Pictures( Corporation| Industries)?$/i, 'Columbia Pictures'],
+  [/^(Metro-Goldwyn-Mayer( Studios)?|MGM)$/i, 'MGM'],
+  [/^Sony Pictures( Entertainment| Classics| Releasing)?$/i, 'Sony Pictures'],
+  [/^Lionsgate( Films)?$/i, 'Lionsgate'],
+  [/^Amazon( Studios| MGM Studios)?$/i, 'Amazon MGM Studios'],
+  [/^Apple( Studios| Original Films| TV\+)?$/i, 'Apple Studios'],
+  [/^Marvel( Studios| Entertainment| Comics)?$/i, 'Marvel'],
+  [/^DC( Comics| Studios| Entertainment| Films)?$/i, 'DC'],
+  [/^Netflix( Studios)?$/i, 'Netflix'],
+];
+function normCompany(name) {
+  const s = name.trim();
+  for (const [re, out] of COMPANY_ALIASES) if (re.test(s)) return out;
+  return s;
+}
+async function sparql(q) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch('https://query.wikidata.org/sparql', {
+        method: 'POST',
+        headers: {
+          'user-agent': 'MoviesApp/1.0 (local library)',
+          'content-type': 'application/x-www-form-urlencoded',
+          accept: 'application/sparql-results+json',
+        },
+        body: 'query=' + encodeURIComponent(q),
+      });
+      if (r.ok) return (await r.json()).results.bindings;
+    } catch {}
+    await sleep(1000 * (i + 1));
+  }
+  return [];
+}
+async function fetchWikidataMeta(imdbIds) {
+  const out = new Map();
+  for (const id of imdbIds) out.set(id, { companies: [], collections: [] });
+  for (let i = 0; i < imdbIds.length; i += 45) {
+    const batch = imdbIds.slice(i, i + 45);
+    const vals = batch.map(id => `"${id}"`).join(' ');
+    const coRows = await sparql(`SELECT ?imdb
+      (GROUP_CONCAT(DISTINCT ?companyLabel; separator="|") AS ?companies)
+      (GROUP_CONCAT(DISTINCT ?distLabel; separator="|") AS ?dists) WHERE {
+      VALUES ?imdb { ${vals} }
+      ?item wdt:P345 ?imdb .
+      OPTIONAL { ?item wdt:P272 ?company . ?company rdfs:label ?companyLabel . FILTER(LANG(?companyLabel)="en") }
+      OPTIONAL { ?item wdt:P750 ?dist . ?dist rdfs:label ?distLabel . FILTER(LANG(?distLabel)="en") }
+    } GROUP BY ?imdb`);
+    for (const row of coRows) {
+      const rec = out.get(row.imdb.value);
+      if (!rec) continue;
+      const cos = (row.companies?.value || '').split('|').map(normCompany).filter(Boolean);
+      const dists = (row.dists?.value || '').split('|').map(normCompany).filter(Boolean);
+      const merged = new Set(cos);
+      const hasMajorTheatrical = [...merged, ...dists].some(d => /^(Warner Bros\.|Universal Pictures|Paramount Pictures|20th Century Studios|Columbia Pictures|Sony Pictures|Disney|MGM|Lionsgate)$/.test(d));
+      for (const d of dists) {
+        if (/^(Netflix|Apple Studios|Amazon MGM Studios)$/.test(d) && (!hasMajorTheatrical || dists.length <= 2)) merged.add(d);
+      }
+      rec.companies = [...merged];
+    }
+    const serRows = await sparql(`SELECT ?imdb ?series ?seriesLabel ?ord (GROUP_CONCAT(DISTINCT ?instLabel; separator="|") AS ?types) WHERE {
+      VALUES ?imdb { ${vals} }
+      ?item wdt:P345 ?imdb .
+      ?item p:P179 ?st . ?st ps:P179 ?series .
+      ?series rdfs:label ?seriesLabel . FILTER(LANG(?seriesLabel)="en")
+      OPTIONAL { ?st pq:P1545 ?ord . }
+      OPTIONAL { ?series wdt:P31 ?inst . ?inst rdfs:label ?instLabel . FILTER(LANG(?instLabel)="en") }
+    } GROUP BY ?imdb ?series ?seriesLabel ?ord`);
+    for (const row of serRows) {
+      const types = row.types?.value || '';
+      if (/list|award|festival|rank|poll|canon|program/i.test(types)) continue;
+      const n = row.ord?.value != null ? parseFloat(row.ord.value) : NaN;
+      const ord = Number.isFinite(n) ? n : null;
+      if (types && !/film|trilogy|duology|tetralogy|pentalogy|hexalogy|heptalogy|octology|franchise|series|universe|saga/i.test(types)) continue;
+      if (!types && ord == null) continue;
+      const rec = out.get(row.imdb.value);
+      if (!rec) continue;
+      const name = row.seriesLabel.value;
+      const qid = row.series.value.split('/').pop();
+      const existing = rec.collections.find(c => c.name === name);
+      if (!existing) rec.collections.push({ name, order: ord, qid });
+      else {
+        if (existing.order == null && ord != null) existing.order = ord;
+        if (!existing.qid) existing.qid = qid;
+      }
+    }
+    await sleep(200);
+  }
+  return out;
+}
+async function suggestById(tt) {
+  try {
+    const r = await fetch(`https://v2.sg.media-imdb.com/suggestion/t/${tt}.json`, { headers: { 'user-agent': 'Mozilla/5.0' } });
+    if (!r.ok) return null;
+    const list = (await r.json()).d || [];
+    return list.find(d => d.id === tt) || null;
+  } catch { return null; }
+}
+const MCU_SLATE = [
+  ['tt0371746', 'Iron Man', 2008],
+  ['tt0800080', 'The Incredible Hulk', 2008],
+  ['tt1228705', 'Iron Man 2', 2010],
+  ['tt0800369', 'Thor', 2011],
+  ['tt0458339', 'Captain America: The First Avenger', 2011],
+  ['tt0848228', 'The Avengers', 2012],
+  ['tt1300854', 'Iron Man 3', 2013],
+  ['tt1981115', 'Thor: The Dark World', 2013],
+  ['tt1843866', 'Captain America: The Winter Soldier', 2014],
+  ['tt2015381', 'Guardians of the Galaxy', 2014],
+  ['tt2395427', 'Avengers: Age of Ultron', 2015],
+  ['tt0478970', 'Ant-Man', 2015],
+  ['tt3498820', 'Captain America: Civil War', 2016],
+  ['tt1211837', 'Doctor Strange', 2016],
+  ['tt3896198', 'Guardians of the Galaxy Vol. 2', 2017],
+  ['tt2250912', 'Spider-Man: Homecoming', 2017],
+  ['tt3501632', 'Thor: Ragnarok', 2017],
+  ['tt1825683', 'Black Panther', 2018],
+  ['tt4154756', 'Avengers: Infinity War', 2018],
+  ['tt5095030', 'Ant-Man and the Wasp', 2018],
+  ['tt4154664', 'Captain Marvel', 2019],
+  ['tt4154796', 'Avengers: Endgame', 2019],
+  ['tt6320628', 'Spider-Man: Far From Home', 2019],
+  ['tt3480822', 'Black Widow', 2021],
+  ['tt9376612', 'Shang-Chi and the Legend of the Ten Rings', 2021],
+  ['tt9032400', 'Eternals', 2021],
+  ['tt10872600', 'Spider-Man: No Way Home', 2021],
+  ['tt9419884', 'Doctor Strange in the Multiverse of Madness', 2022],
+  ['tt10648342', 'Thor: Love and Thunder', 2022],
+  ['tt9114286', 'Black Panther: Wakanda Forever', 2022],
+  ['tt10954600', 'Ant-Man and the Wasp: Quantumania', 2023],
+  ['tt6791350', 'Guardians of the Galaxy Vol. 3', 2023],
+  ['tt10676048', 'The Marvels', 2023],
+  ['tt6263850', 'Deadpool & Wolverine', 2024],
+  ['tt14513804', 'Captain America: Brave New World', 2025],
+  ['tt20969586', 'Thunderbolts*', 2025],
+  ['tt10676052', 'The Fantastic Four: First Steps', 2025],
+  ['tt21357150', 'Avengers: Doomsday', 2026],
+  ['tt22084616', 'Spider-Man: Brand New Day', 2026],
+  ['tt21361444', 'Avengers: Secret Wars', 2027],
+  ['tt37884905', 'Black Panther 3', 2028],
+];
+async function fetchFranchiseCatalogs(seriesQids, ownedIds, prevFranchises) {
+  const catalog = {};
+  const posterCache = new Map();
+  for (const arr of Object.values(prevFranchises || {})) {
+    for (const it of arr) if (it.id && it.poster) posterCache.set(it.id, { title: it.title, poster: it.poster });
+  }
+  const qids = [...seriesQids];
+  for (let i = 0; i < qids.length; i += 8) {
+    const vals = qids.slice(i, i + 8).map(q => `wd:${q}`).join(' ');
+    const rows = await sparql(`SELECT ?seriesLabel ?filmLabel ?imdb (MIN(YEAR(?date)) AS ?yr) ?ord WHERE {
+      VALUES ?series { ${vals} }
+      ?series rdfs:label ?seriesLabel . FILTER(LANG(?seriesLabel)="en")
+      ?film p:P179 ?st . ?st ps:P179 ?series .
+      ?film rdfs:label ?filmLabel . FILTER(LANG(?filmLabel)="en")
+      ?film wdt:P345 ?imdb . FILTER(STRSTARTS(?imdb, "tt"))
+      OPTIONAL { ?st pq:P1545 ?ord . }
+      OPTIONAL { ?film wdt:P577 ?date . }
+    } GROUP BY ?seriesLabel ?filmLabel ?imdb ?ord`);
+    for (const r of rows) {
+      const sName = r.seriesLabel.value;
+      const id = r.imdb.value;
+      const n = r.ord?.value != null ? parseFloat(r.ord.value) : NaN;
+      const order = Number.isFinite(n) ? n : null;
+      const year = r.yr?.value ? +r.yr.value : null;
+      const arr = (catalog[sName] ||= []);
+      const ex = arr.find(x => x.id === id);
+      if (!ex) arr.push({ id, title: r.filmLabel.value, year, order, poster: posterCache.get(id)?.poster || null });
+      else {
+        if (ex.order == null && order != null) ex.order = order;
+        if (ex.year == null && year != null) ex.year = year;
+      }
+    }
+    await sleep(200);
+  }
+  catalog['Marvel Cinematic Universe'] = MCU_SLATE.map(([id, title, year], idx) => ({
+    id,
+    title: posterCache.get(id)?.title || title,
+    year,
+    order: idx + 1,
+    poster: posterCache.get(id)?.poster || null,
+  }));
+  for (const arr of Object.values(catalog)) {
+    for (const it of arr) {
+      if (ownedIds.has(it.id) || it.poster) continue;
+      const hit = await suggestById(it.id);
+      if (hit) {
+        it.poster = hit.i?.imageUrl || null;
+        if (hit.l) it.title = hit.l;
+      }
+      await sleep(80);
+    }
+    arr.sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999) || (a.year ?? 9999) - (b.year ?? 9999) || a.title.localeCompare(b.title));
+  }
+  return catalog;
+}
+
+const needWd = [...new Set(resolved.filter(r => r.hit && !wdMeta[r.hit.id]).map(r => r.hit.id))];
+if (needWd.length) {
+  console.log(`Fetching studios & series from Wikidata for ${needWd.length} movies...`);
+  const fetched = await fetchWikidataMeta(needWd);
+  for (const [id, meta] of fetched) wdMeta[id] = meta;
+}
 
 // ---------- 5. auto-sort loose files from the movies folder into <Genre>/<rating band>/ ----------
 // Turn off with  "autoSort": false  in config.json. Only files that sit directly in the movies folder and matched IMDb are moved.
@@ -180,6 +396,11 @@ for (const r of resolved) {
   const h = r.hit;
   report.push(`${r.rel}  =>  ${h ? `${h.id} ${h.l} (${h.y}) r=${ratings[h.id]?.rating}` : 'NOT FOUND (' + r.q + ')'}`);
   const id = h ? h.id : 'f_' + norm(r.rel).slice(0, 20);
+  const companies = [...(wdMeta[id]?.companies ?? [])];
+  if (/\bNF\b/i.test(r.rel) && !companies.includes('Netflix')) companies.push('Netflix');
+  if (/\bATVP\b/i.test(r.rel) && !companies.includes('Apple Studios')) companies.push('Apple Studios');
+  if (/\bAMZN\b/i.test(r.rel) && !companies.includes('Amazon MGM Studios')) companies.push('Amazon MGM Studios');
+  if (/\bDSNP\b/i.test(r.rel) && !companies.includes('Disney')) companies.push('Disney');
   const entry = {
     id,
     title: h ? h.l : r.q,
@@ -191,6 +412,8 @@ for (const r of resolved) {
     cast: h?.s || '',
     poster: h?.i?.imageUrl || null,
     genre: folderGenre,
+    companies,
+    collections: wdMeta[id]?.collections ?? [],
     adult: r.parts.includes('Adult 18+'),
     folderTier: tierDir ? TIER_DIRS[tierDir] : null,
     files: [{ path: r.rel, size: r.size }],
@@ -203,6 +426,15 @@ for (const m of movies.values()) if (!m.genre) m.genre = ARABIC.test(m.files[0].
   : m.imdbGenres.map(g => IMDB_GENRE[g]).find(Boolean) || 'Drama';
 
 const list = [...movies.values()];
-fs.writeFileSync(OUT, '// generated by update-movies.mjs - IMDb data for the files in this folder\nwindow.MOVIES = ' + JSON.stringify(list, null, 1) + ';\n');
+const ownedIds = new Set(list.map(m => m.id));
+const seriesCounts = new Map();
+for (const m of list) for (const c of (m.collections || [])) if (c.qid) seriesCounts.set(c.qid, (seriesCounts.get(c.qid) || 0) + 1);
+const multiQids = new Set([...seriesCounts.entries()].filter(([, n]) => n >= 2).map(([q]) => q));
+let franchises = prevFranchises;
+if (multiQids.size && (REFRESH_META || FULL || needWd.length || !Object.keys(prevFranchises).length)) {
+  console.log(`Fetching complete film lists for ${multiQids.size} franchises...`);
+  franchises = await fetchFranchiseCatalogs(multiQids, ownedIds, prevFranchises);
+}
+fs.writeFileSync(OUT, '// generated by update-movies.mjs - IMDb data for the files in this folder\nwindow.MOVIES = ' + JSON.stringify(list, null, 1) + ';\nwindow.FRANCHISES = ' + JSON.stringify(franchises, null, 1) + ';\n');
 fs.writeFileSync(path.join(HERE, 'update-report.txt'), report.join('\n'));
 console.log('wrote', list.length, 'movies;', list.filter(m => !m.poster).length, 'without poster;', list.filter(m => m.rating == null).length, 'without rating');
